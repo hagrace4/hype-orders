@@ -1,0 +1,65 @@
+[
+ {
+  "channel": "activeAssetCtx",
+  "data": {
+   "coin": "xyz:SP500",
+   "ctx": {
+    "funding": "0.0000189406",
+    "openInterest": "66294.156",
+    "prevDayPx": "7017.6",
+    "dayNtlVlm": "240465902.0428999364",
+    "premium": "0.0005728673",
+    "oraclePx": "7069.7",
+    "markPx": "7074.0",
+    "midPx": "7073.75",
+    "impactPxs": [
+     "7073.7",
+     "7073.8"
+    ],
+    "dayBaseVlm": "34192.939"
+   }
+  }
+ },
+ {
+  "channel": "activeAssetCtx",
+  "data": {
+   "coin": "xyz:SP500",
+   "ctx": {
+    "funding": "0.0000189406",
+    "openInterest": "66294.156",
+    "prevDayPx": "7017.6",
+    "dayNtlVlm": "240465902.0428999364",
+    "premium": "0.0006011571",
+    "oraclePx": "7069.7",
+    "markPx": "7074.0",
+    "midPx": "7073.95",
+    "impactPxs": [
+     "7073.9",
+     "7074.0"
+    ],
+    "dayBaseVlm": "34192.939"
+   }
+  }
+ },
+ {
+  "channel": "activeAssetCtx",
+  "data": {
+   "coin": "xyz:SP500",
+   "ctx": {
+    "funding": "0.0000189406",
+    "openInterest": "66294.156",
+    "prevDayPx": "7017.6",
+    "dayNtlVlm": "240465902.0428999364",
+    "premium": "0.0006133924",
+    "oraclePx": "7069.7",
+    "markPx": "7074.0",
+    "midPx": "7074.0",
+    "impactPxs": [
+     "7073.9",
+     "7074.173"
+    ],
+    "dayBaseVlm": "34192.939"
+   }
+  }
+ }
+]

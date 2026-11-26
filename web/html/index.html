@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="version" content="dev">
+<title>Hype orders — walls and liquidations</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  :root {
+    --bg: #18212c; --card: #1f2a37; --line: #2e3b4b; --text: #e4e9ef; --dim: #93a1b2;
+    --bid: #3fb7a5; --ask: #e0705a; --liq: #d9a441; --ok: #5cc88a; --warn: #e6b24c; --bad: #ef5d5d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         font-variant-numeric: tabular-nums; }
+  header { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline;
+           padding: 14px 20px 10px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; font-weight: 650; margin: 0; letter-spacing: .01em; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { background: none; border: 0; color: var(--dim); padding: 4px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--line); color: var(--text); }
+  .seg button:focus-visible { outline: 2px solid var(--liq); outline-offset: -2px; }
+  .vest-chip { color: #e9c46a; font-size: 12.5px; }
+  .note.vest { color: var(--dim); } .note.vest b { color: var(--text); font-weight: 600; }
+  .note.vest-warn { color: var(--warn); }
+  nav.tabs { display: flex; gap: 4px; align-self: center; }
+  nav.tabs a { color: var(--dim); text-decoration: none; padding: 5px 12px; border-radius: 6px; font-weight: 600; }
+  nav.tabs a[aria-current="page"] { background: var(--line); color: var(--text); }
+  nav.tabs a:focus-visible { outline: 2px solid var(--liq); }
+  header .meta { color: var(--dim); font-size: 13px; }
+  #banner { display: none; margin: 12px 20px 0; padding: 10px 14px; border-radius: 6px;
+            background: #3a2326; border: 1px solid var(--bad); color: #ffd9d6; }
+  #banner.show { display: block; }
+  #ho-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 14px 20px 24px; }
+  @media (max-width: 900px) { #ho-cards { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px 10px; min-width: 0; }
+  .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .name { font-weight: 650; font-size: 15px; }
+  select.name { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+                padding: 1px 22px 1px 6px; font: inherit; font-weight: 650; font-size: 15px; cursor: pointer;
+                appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
+                background-position: calc(100% - 11px) 55%, calc(100% - 6px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
+  select.name:focus-visible { outline: 2px solid var(--bid); }
+  .mark { font-size: 22px; font-weight: 600; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--dim); margin-left: auto; align-self: center; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  .age { color: var(--dim); font-size: 12px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--dim); font-size: 12.5px; margin: 2px 0 8px; }
+  .stats b { color: var(--text); font-weight: 550; }
+  .note { font-size: 12.5px; color: var(--warn); margin: 0 0 6px; }
+  .bar-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .cov { color: var(--dim); font-size: 12px; text-align: right; }
+  .ladder { border-top: 1px solid var(--line); }
+  .fold { display: grid; grid-template-columns: 70px 62px minmax(40px, 1fr) 56px minmax(30px, .55fr) 50px; gap: 8px;
+          width: 100%; background: none; border: 0; border-top: 1px dotted #33414f; border-bottom: 1px dotted #33414f;
+          color: var(--dim); font: inherit; font-size: 11.5px; padding: 1px 0; cursor: pointer; text-align: left; align-items: center; }
+  .fold:hover, .fold:focus-visible { background: #243140; color: var(--text); outline: none; }
+  .fold .fold-n { grid-column: 1 / 3; text-align: right; } .fold .fold-v { grid-column: 3; }
+  .fold .fold-l { grid-column: 4 / 6; color: #b38a3c; } .fold .fold-r { grid-column: 6; text-align: right; font-size: 10.5px; white-space: nowrap; }
+  .lrow.unfolded { background: #1c2632; }
+  .fold.open { background: #1c2632; border-bottom-style: solid; color: var(--text); }
+  .fold.open .fold-r { color: var(--text); }
+  .lrow .sz.t3 { box-shadow: 0 0 0 2px #b48cff55; }
+  .scroll { overflow-x: hidden; }
+  .scroll { max-height: 640px; overflow-y: auto; overscroll-behavior: contain; position: relative;
+            border-bottom: 1px solid var(--line); scrollbar-color: var(--line) transparent; }
+  .lrow.head { color: var(--dim); font-size: 11.5px; border-bottom: 1px solid var(--line); padding: 2px 0; }
+  .scroll .lrow.head { position: sticky; top: 0; z-index: 2; background: var(--card); }
+  .lrow { display: grid; grid-template-columns: 70px 62px minmax(40px, 1fr) 56px minmax(30px, .55fr) 50px;
+          gap: 8px; align-items: center; padding: 1px 0; font-size: 13px; }
+  .lrow .px { text-align: right; } .lrow .d { text-align: right; color: var(--dim); font-size: 11.5px; }
+  .lrow .bk { height: 10px; display: flex; align-items: center; min-width: 0; overflow: hidden; } .lrow .lq { height: 10px; }
+  .lrow .bk i, .lrow .lq i { display: block; height: 100%; border-radius: 2px; flex: none; }
+  /* a long held tag ("held 1h20m" is 63px, more than the 56px left) shrinks the bar, never spills */
+  .lrow .bk i { flex: 0 1 auto; min-width: 2px; }
+  .lrow.ask .px { color: var(--ask); } .lrow.bid .px { color: var(--bid); }
+  .lrow.ask .bk i { background: var(--ask); } .lrow.bid .bk i { background: var(--bid); }
+  .lrow .bk i.t1 { opacity: .35; } .lrow .bk i.t2 { opacity: .75; } .lrow .bk i.t3 { opacity: 1; }
+  .lrow .lq i { background: repeating-linear-gradient(135deg, var(--liq) 0 3px, transparent 3px 6px); }
+  .lrow .lqv { color: var(--liq); font-size: 12px; text-align: right; white-space: nowrap; }
+  /* the held tag sits inside the book column, after the bar (bars leave 56px for it, and shrink if it needs more) */
+  .lrow .held { flex: none; font-size: 10.5px; line-height: 10px; color: var(--dim); white-space: nowrap; margin-left: 4px; }
+  .lrow .sz { justify-self: start; font-weight: 600; padding: 0 6px; border-radius: 9px; white-space: nowrap; font-size: 12.5px; }
+  .lrow .sz.t1 { color: #8fa3b8; font-weight: 500; } .lrow .sz.t2 { color: #f3f6f9; } .lrow .sz.t3 { background: #b48cff; color: #160f24; }
+  .lrow.mark { background: #2b3a4d; font-weight: 650; border-top: 1px solid #3d5068; border-bottom: 1px solid #3d5068; padding: 3px 0; }
+  .lrow.mark .lbl { color: var(--dim); font-weight: 400; }
+  .lrow.empty-book .px { opacity: .75; }
+  .band { color: var(--dim); font-size: 10.5px; text-align: center; padding: 1px 0; letter-spacing: .03em;
+          border-top: 1px dashed #2e3b4b; }
+  .ladder-tools { display: flex; gap: 10px; align-items: center; color: var(--dim); font-size: 12px; }
+  .ladder-tools button { background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 6px;
+          padding: 2px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+  .ladder-tools button:focus-visible { outline: 2px solid var(--bid); }
+  .row { display: grid; grid-template-columns: 70px 74px minmax(60px, 1fr) minmax(0, 150px) 52px; gap: 10px; align-items: center;
+         padding: 3px 0; border-bottom: 1px solid #26323f; font-size: 13px; }
+  .row .px { text-align: right; }
+  .row .d { text-align: right; color: var(--dim); font-size: 12px; }
+  .row .lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .bar { height: 12px; }
+  .row .fill { height: 100%; border-radius: 2px; opacity: .8; }
+  .wall.bid .fill { background: var(--bid); } .wall.ask .fill { background: var(--ask); }
+  .wall.bid .px { color: var(--bid); } .wall.ask .px { color: var(--ask); }
+  .liq .fill { background: repeating-linear-gradient(135deg, var(--liq) 0 3px, transparent 3px 6px); opacity: 1; }
+  .liq .px { color: var(--liq); }
+  .row.markrow { background: #2b3a4d; font-weight: 650; border-top: 1px solid #3d5068; border-bottom: 1px solid #3d5068; }
+  .row.head { color: var(--dim); font-size: 11.5px; border-bottom: 1px solid var(--line); padding: 2px 0; }
+  .row .meta { color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sz { justify-self: start; font-weight: 600; padding: 1px 7px; border-radius: 10px; white-space: nowrap; }
+  /* size tier: its own hue, independent of side (bid/ask is carried by price colour,
+     bar colour and position around the mark) */
+  .wall .sz.t1 { color: #8fa3b8; font-weight: 500; }
+  .wall .sz.t2 { color: #f3f6f9; }
+  .wall .sz.t3 { background: #b48cff; color: #160f24; }
+  .liq .sz { color: var(--liq); }
+  .row.markrow .lbl { color: var(--dim); font-weight: 400; }
+  .empty { color: var(--dim); font-size: 12.5px; padding: 8px 0; }
+  .events { list-style: none; padding: 0; margin: 8px 0 0; font-size: 12.5px; color: var(--dim); }
+  .events li { padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .events b { color: var(--text); font-weight: 550; } .events .k-liq b { color: var(--liq); }
+  footer { color: var(--dim); font-size: 12px; padding: 0 20px 20px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <nav class="tabs" aria-label="pages"><a href="/" aria-current="page">Walls</a><a href="/liquidations.html">Liquidations</a></nav>
+  <div class="seg" role="group" aria-label="price view"><button type="button" data-view="hl">Hyperliquid</button><button type="button" data-view="vest">Vest</button></div>
+  <span class="vest-chip" id="vest-chip"></span>
+  <span class="meta" id="collector">connecting…</span>
+</header>
+<div id="banner" role="status" aria-live="polite"></div>
+<main id="ho-cards" aria-live="off"></main>
+<footer><p id="ops"></p>Read-only view of Hyperliquid trade.xyz perps. Walls are big resting book levels that
+  have held at least a minute; liquidation clusters come only from wallets seen trading, so the
+  coverage figure says how much of open interest they represent.</footer>
+<script>
+"use strict";
+const PAGE_VERSION = document.querySelector('meta[name="version"]').content;
+// Size tiers and the liquidation display floor come from the collector's config
+// (markets.<coin>.display); these are only the fallback for an older API.
+const DEFAULT_TIER = [1e6, 5e6];
+const displayOf = m => Object.assign({ tiers_usd: {}, liq_show_usd: 1e5 }, m.display || {});
+// tiers_usd is per zoom: a wide-zoom bucket aggregates ~3x more than a mid one
+const tierOf = (m, zoom, v) => { const t = displayOf(m).tiers_usd[zoom] || DEFAULT_TIER;
+  return v >= t[1] ? "t3" : v >= t[0] ? "t2" : "t1"; };
+let LIQ = null, liqAt = -1e9;
+const LIQ_POLL_MS = 10000, LIQ_DUST_USD = 1000, LIQ_RANGE_PCT = 20;
+const KEY_LIQ_ROWS = 6, KEY_BOOK_ROWS = 3;
+const opened = {};   // pane -> { ranges: [[lo, hi], ...] opened prices (both sides), near: { ask, bid } }
+const allOpen = {};  // coin -> true when the card shows every level
+const follow = {};   // coin -> false once the user scrolled that card's ladder; true = follow price
+const POLL_MS = 2000, AMBER_S = 10, RED_S = 30, ORACLE_FLAT_S = 300;
+let last = null;              // last good state
+let lastAt = 0;               // performance.now() when `last` arrived
+let skewMs = 0;               // served_at - Date.now() at arrival (server clock is the producer's)
+let failing = false;
+
+const $ = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const short = c => c.split(":").pop();
+const usd = v => { v = Math.abs(v || 0); return v >= 1e6 ? `$${(v/1e6).toFixed(1)}M` : v >= 1e3 ? `$${Math.round(v/1e3)}k` : `$${Math.round(v)}`; };
+const bps = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1);
+const age = s => s == null ? "—" : s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s/60)}m` : `${Math.floor(s/3600)}h${String(Math.floor(s%3600/60)).padStart(2,"0")}m`;
+// Hyperliquid prices carry 5 significant figures (capped at 6 decimals): BRENTOIL 90.345,
+// CL 83.811, SP500 7075.1, XYZ100 25859. Decimals follow the reference (mark) price so a
+// grouped level shows as 90.100, the way the exchange's own book does.
+function pxDecimals(ref) { const r = Math.abs(Number(ref)) || 1;
+  return Math.min(6, Math.max(0, 5 - (Math.floor(Math.log10(r)) + 1))); }
+function fmtPx(p, ref) { return Number(p).toFixed(pxDecimals(ref)); }
+// Step a zoom groups prices at: nSigFigs n -> 10^(intDigits - n); full precision -> one tick.
+function zoomStep(n, ref) { const r = Math.abs(Number(ref)) || 1;
+  const e = n ? Math.floor(Math.log10(r)) + 1 - n : -pxDecimals(r);
+  return e >= 0 ? String(10 ** e) : (10 ** e).toFixed(-e); }
+const ZOOM_SIGFIGS_FALLBACK = { wide: 3, mid: 4, fine: null };   // config.toml [zooms] at v0.3.0
+// producer-clock "now": server time at arrival plus browser time elapsed since, so a skewed
+// browser clock can neither hide nor invent staleness
+const nowMs = () => Date.now() + skewMs;
+const ageS = ts => ts == null ? null : Math.max(0, (nowMs() - ts) / 1000);
+
+// One ladder from three zooms: fine levels nearest the mark, then mid buckets, then wide,
+// then liquidation-only rows to +/-20 % at a ~0.5 % step. Bid buckets cover [px, px+step),
+// ask buckets (px-step, px] (Hyperliquid rounds bids down, asks up). A coarse bucket that
+// overlaps rows already shown keeps only its remainder, so nothing is counted twice.
+function niceStepNum(raw) { const k = Math.floor(Math.log10(raw)); let best = 10 ** k;
+  for (const m of [1, 2, 2.5, 5, 10]) { const c = m * 10 ** k; if (Math.abs(Math.log10(c / raw)) < Math.abs(Math.log10(best / raw))) best = c; }
+  return best; }
+function buildLadder(mark, book, liqRows, sig, liqRangePct) {
+  const LIQ_DUST = 1000;   // liquidation-only rows under $1k are noise
+  const steps = { fine: Number(zoomStep(sig.fine, mark)), mid: Number(zoomStep(sig.mid, mark)), wide: Number(zoomStep(sig.wide, mark)) };
+  const eps = steps.fine / 10;
+  const out = [];
+  for (const side of ["ask", "bid"]) {
+    const up = side === "ask", key = up ? "asks" : "bids";
+    const inB = (px, coarsePx, step) => up ? (px > coarsePx - step + eps && px <= coarsePx + eps) : (px >= coarsePx - eps && px < coarsePx + step - eps);
+    const rows = []; let edge = null;
+    for (const z of ["fine", "mid", "wide"]) {
+      const lv = ((book || {})[z] || {})[key] || [];
+      for (const [px, usdv, n] of lv) {
+        if (edge !== null && (up ? px <= edge + eps : px >= edge - eps)) continue;   // inside finer coverage
+        const inside = rows.filter(r => inB(r.px, px, steps[z]));
+        const u = usdv - inside.reduce((a, r) => a + r.usd, 0), nn = n - inside.reduce((a, r) => a + r.n, 0);
+        if (u > 1) rows.push({ px, usd: u, n: Math.max(nn, 0), zoom: z, step: steps[z], side, partial: inside.length > 0 });
+      }
+      if (lv.length) edge = up ? Math.max(edge ?? -Infinity, lv[lv.length - 1][0]) : Math.min(edge ?? Infinity, lv[lv.length - 1][0]);
+    }
+    // liquidations on this side: into the row whose interval holds them, else a liq-only row on that band's grid
+    const farStep = niceStepNum(mark * 0.005);
+    const bandOf = px => { for (const z of ["fine", "mid", "wide"]) { const lv = ((book || {})[z] || {})[key] || [];
+      if (lv.length && (up ? px <= lv[lv.length - 1][0] : px >= lv[lv.length - 1][0])) return [z, steps[z]]; } return ["far", farStep]; };
+    for (const [px, sd, val, lev, uid] of (liqRows || [])) {
+      if ((px > mark) !== up || Math.abs(px / mark - 1) * 100 > liqRangePct) continue;
+      let row = rows.find(r => inB(px, r.px, r.step));
+      if (!row) { const [z, st] = bandOf(px);
+        const g = up ? Math.ceil((px - eps) / st) * st : Math.floor((px + eps) / st) * st;
+        const gp = Number(g.toFixed(8));
+        row = rows.find(r => r.zoom === z && Math.abs(r.px - gp) < eps);
+        if (!row) { row = { px: gp, usd: 0, n: 0, zoom: z, step: st, side }; rows.push(row); } }
+      row.liq = (row.liq || 0) + val; (row.wallets = row.wallets || new Set()).add(uid);
+    }
+    out.push(...rows.filter(r => r.usd > 0 || (r.liq || 0) >= LIQ_DUST));
+  }
+  return out.sort((a, b) => b.px - a.px);
+}
+
+// Folded ladder: rows that matter ("key" rows) are always shown at their price; every run of
+// other rows between them collapses into one fold row. One-row folds just show the row.
+// What the user opened is a list of price ranges per side, [[lo, hi], ...] (v0.9.1). A row whose
+// price is in an opened range is shown, whatever happens around it: key rows reshuffle every few
+// seconds (the top-3 book levels above all), and the old keying by bounding key rows gave the fold
+// a new key, so it closed while it was being read (252 self-closes in 2 min on production).
+// Ranges are shared by both sides, so a level stays open when the price moves past it.
+// The near-price zone (the run between the mark and the nearest key row) has its own switch,
+// nearOpen: opened there, it stays open as the price moves and new levels appear at the mark.
+function foldRows(rows, isKey, ranges, side, nearOpen = false) {
+  const inOpen = px => ranges.some(([lo, hi]) => px >= lo && px <= hi);
+  const out = []; let run = [], seenKey = false;
+  const group = (g, open, near) => {
+    const hi = Math.max(...g.map(r => r.px)), lo = Math.min(...g.map(r => r.px));
+    const summary = { key: `${side}:${hi}:${lo}`, rows: g, usd: g.reduce((a, r) => a + r.usd, 0), liq: g.reduce((a, r) => a + (r.liq || 0), 0), hi, lo, near };
+    if (open) {   // opened: keep a header row to collapse it again
+      out.push({ type: "open", ...summary });
+      for (const r of g) out.push({ type: "row", r, inFold: summary.key });
+    } else if (g.length === 1) out.push({ type: "row", r: g[0], inFold: null });
+    else out.push({ type: "fold", ...summary });
+  };
+  // atMark: this run touches the mark (asks are listed far -> near, bids near -> far)
+  const flush = atMark => {
+    if (atMark && nearOpen && run.length > 1) group(run, true, true);
+    else if (run.length === 1 && !inOpen(run[0].px)) out.push({ type: "row", r: run[0], inFold: null });
+    else {   // split the run into consecutive opened / not-opened groups
+      const gs = []; let g = [], gOpen = null;
+      for (const r of run) { const o = inOpen(r.px); if (g.length && o !== gOpen) { gs.push([g, gOpen]); g = []; } g.push(r); gOpen = o; }
+      if (g.length) gs.push([g, gOpen]);
+      const touching = side === "ask" ? gs.length - 1 : 0;   // the group right at the mark
+      gs.forEach(([g2, o], i) => group(g2, o, atMark && i === touching));
+    }
+    run = [];
+  };
+  for (const r of rows) {
+    if (isKey(r)) { if (run.length) flush(side === "bid" && !seenKey); seenKey = true; out.push({ type: "row", r, inFold: null }); }
+    else run.push(r);
+  }
+  if (run.length) flush(side === "ask" || !seenKey);
+  return out;
+}
+// Opened price ranges: add one (merging overlaps), or cut the prices of a fold the user hid.
+function addRange(ranges, lo, hi) {
+  const out = [];
+  for (const [a, b] of [...ranges, [lo, hi]].sort((x, y) => x[0] - y[0])) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b); else out.push([a, b]);
+  }
+  return out;
+}
+// Levels shown in the open near-price zone join the opened ranges, so they stay open after a new
+// key row appears between them and the mark (otherwise they would fold: no range covered them).
+function keepNear(ranges, items) {
+  for (const it of items) if (it.type === "open" && it.near) ranges = addRange(ranges, it.lo, it.hi);
+  return ranges;
+}
+function cutRange(ranges, lo, hi) {
+  const e = x => Math.abs(x) * 1e-9 + 1e-12, out = [];
+  for (const [a, b] of ranges) {
+    if (b < lo || a > hi) { out.push([a, b]); continue; }
+    if (a < lo) out.push([a, lo - e(lo)]);
+    if (b > hi) out.push([hi + e(hi), b]);
+  }
+  return out;
+}
+
+// Second-venue view: one venue's prices can sit on a different instrument (a future versus
+// implied spot). The collector samples that venue's price with HL's mark every 15 s
+// (markets.<coin>.vest.factor = venue mark / HL mark, so both mean "same distance from price").
+// In this view every displayed price is HL price x factor; bps, steps and sizes never change.
+// Conversion happens only when formatting, so the ladder, its folds and their keys stay on HL prices.
+const VEST_STALE_S = 120;
+let VIEW = (() => { try { return localStorage.getItem("ho.view") === "vest" ? "vest" : "hl"; } catch (e) { return "hl"; } })();
+function vestOf(m) {
+  const v = m && m.vest;
+  if (VIEW !== "vest" || !v || !(v.factor > 0)) return null;
+  const a = ageS(v.ts);
+  return a == null || a > VEST_STALE_S ? null : v;
+}
+function kOf(m) { const v = vestOf(m); return v ? v.factor : 1; }
+function setupViewSwitch(onChange) {
+  const btns = document.querySelectorAll(".seg button[data-view]");
+  const paint = () => { for (const b of btns) b.setAttribute("aria-pressed", String(b.dataset.view === VIEW));
+    document.getElementById("vest-chip").textContent = VIEW === "vest" ? "ES / NQ on Vest prices" : ""; };
+  for (const b of btns) b.addEventListener("click", () => { VIEW = b.dataset.view;
+    try { localStorage.setItem("ho.view", VIEW); } catch (e) {} paint(); onChange(); });
+  paint();
+}
+// One line per card saying which prices it shows in Vest view.
+function vestNote(m) {
+  if (VIEW !== "vest") return null;
+  const v = vestOf(m);
+  if (v) { const p = $("p", "note vest"); p.append("Vest prices · ", $("b", null, `${v.symbol} ${fmtPx(v.mark_px, v.mark_px)}`),
+             ` · basis ${v.basis_bps >= 0 ? "+" : "−"}${Math.abs(v.basis_bps).toFixed(1)} bps · sampled ${age(ageS(v.ts))} ago`); return p; }
+  if (m && m.vest) return $("p", "note vest-warn", "No fresh Vest price for this market — showing Hyperliquid prices.");
+  return $("p", "note vest", "Hyperliquid prices (no Vest market).");
+}
+
+function level(s) { return s == null ? "bad" : s > RED_S ? "bad" : s > AMBER_S ? "warn" : "ok"; }
+
+function fmtStep(st, ref) { return st >= 1 ? String(st) : st.toFixed(Math.max(0, Math.round(-Math.log10(st)) + (String(st).includes("5") ? 1 : 0))); }
+function markRow(m, near, bestAsk, bestBid) { const r = $("div", "lrow mark");
+  // Hyperliquid's mark is not the book mid (premium vs oracle), so show the spread too:
+  // the best ask can sit just under the mark, and the best bid just over it.
+  const k = kOf(m), P = p => fmtPx(p * k, m.mark * k);
+  const spread = bestAsk != null && bestBid != null ? `spread ${P(bestBid)} – ${P(bestAsk)}` : "";
+  if (near) r.title = `rows nearest price are every ${fmtStep(near.step, m.mark)}`;
+  r.append($("div", "px", P(m.mark)), $("span", "lbl", "mark"),
+           $("div", "lbl", spread), $("div"), $("div"), $("div", "d", ""));
+  return r; }
+function card(coin, m, pk) {
+  const c = $("section", "card"); c.setAttribute("aria-label", short(coin)); c.dataset.pane = pk;
+  const ctxAge = ageS(m.ctx_ts), wsAge = ageS(last.collector.last_ws_msg_ts);
+  const worst = Math.max(ctxAge ?? 1e9, wsAge ?? 1e9);
+
+  const top = $("div", "top");
+  const k = kOf(m), P = p => fmtPx(p * k, m.mark * k);
+  c._top = top; top.append($("span", "pick-slot"), $("span", "mark", m.mark != null ? P(m.mark) : "—"));
+  const dot = $("span", "dot " + level(worst)); dot.title = `market data ${age(ctxAge)} old`;
+  top.append(dot, $("span", "age", age(ctxAge)));
+  c.append(top);
+
+  const st = $("div", "stats");
+  const stat = (label, val) => { const s = $("span", null, label + " "); s.append($("b", null, val)); st.append(s); };
+  const vq = vestOf(m);
+  if (vq) stat("Vest basis", `${bps(vq.basis_bps)} bps`);
+  else if (m.premium_bps != null) stat("premium", `${bps(m.premium_bps)} bps`);
+  if (m.funding_h != null) stat("funding", `${(m.funding_h * 100).toFixed(4)}%/h`);
+  if (m.oi_usd != null) stat("OI", usd(m.oi_usd) + (m.oi_chg_15m_pct != null ? ` (${m.oi_chg_15m_pct >= 0 ? "+" : "−"}${Math.abs(m.oi_chg_15m_pct).toFixed(1)}% 15m)` : ""));
+  const bts = Object.values(m.book_ts || {});
+  stat("book", bts.length ? age(ageS(Math.min(...bts))) : "—");
+  c.append(st);
+
+  const flat = ageS(m.oracle_changed_ts);
+  if (flat != null && flat > ORACLE_FLAT_S) c.append($("p", "note", `Reference price unchanged for ${age(flat)} — underlying market closed?`));
+  const vn = vestNote(m); if (vn) c.append(vn);
+
+  const tools = $("div", "bar-row"); const tl = $("div", "ladder-tools");
+  const ctr = $("button", null, "centre on price"); ctr.type = "button";
+  ctr.addEventListener("click", () => { follow[pk] = true; render(); });
+  const all = $("button", null, allOpen[pk] ? "fold small levels" : "show every level"); all.type = "button";
+  all.addEventListener("click", () => { allOpen[pk] = !allOpen[pk]; if (!allOpen[pk]) opened[pk] = { ranges: [], near: {} }; render(); });
+  tl.append(all, ctr, $("span", null, follow[pk] === false ? "scroll position held" : "following price"));
+  tools.append(tl, $("span", "cov", covText(m, coin)));
+  c.append(tools);
+  const sig = (last.collector && last.collector.zooms) || ZOOM_SIGFIGS_FALLBACK;
+  const liqM = LIQ && LIQ.markets && LIQ.markets[coin];
+  const rows = m.mark ? buildLadder(m.mark, m.book, liqM ? liqM.positions : [], sig, LIQ_RANGE_PCT) : [];
+  const wallAt = {};
+  for (const z of ["fine", "mid", "wide"]) for (const w of ((m.walls || {})[z] || [])) wallAt[`${z}:${w.px}`] = w;
+  const bookMax = Math.max(1, ...rows.map(r => r.usd)), liqMax = Math.max(1, ...rows.map(r => r.liq || 0));
+  const sc = $("div", "scroll"); sc.dataset.pane = pk;
+  const head = $("div", "lrow head");
+  head.append($("div", "px", "price"), $("div", null, "book"), $("div"), $("div", "lqv", "liq"), $("div"), $("div", "d", "bps"));
+  sc.append(head);
+  let markEl = null;
+  const asks = rows.filter(r => r.side === "ask"), bids = rows.filter(r => r.side === "bid");
+  const stepTxt = r => r.zoom === "far" ? `every ${fmtStep(r.step, m.mark)} · liquidations only, beyond the book` : `every ${fmtStep(r.step, m.mark)}`;
+  const emit = (r, i, arr) => {
+    // asks render far to near: label a boundary with the band above it; bids near to far: the band below
+    if (r.side === "ask" && i > 0 && arr[i - 1].zoom !== r.zoom) sc.append($("div", "band", `↑ ${stepTxt(arr[i - 1])}`));
+    if (r.side === "bid" && i > 0 && arr[i - 1].zoom !== r.zoom) sc.append($("div", "band", `↓ ${stepTxt(r)}`));
+    const row = $("div", `lrow ${r.side}${r.usd ? "" : " empty-book"}`);
+    const w = wallAt[`${r.zoom}:${r.px}`];
+    const tier = r.usd ? tierOf(m, r.zoom === "far" ? "wide" : r.zoom, r.usd) : "";
+    const bk = $("div", "bk");
+    if (r.usd) { const i = $("i", tier); i.style.width = `calc((100% - 56px) * ${Math.max(0.02, r.usd / bookMax).toFixed(4)})`; bk.append(i);
+      if (w) bk.append($("span", "held", `held ${age((nowMs() - w.first_seen) / 1000)}`)); }
+    const lq = $("div", "lq");
+    if (r.liq) { const i = $("i"); i.style.width = `${Math.max(3, 100 * r.liq / liqMax)}%`; lq.append(i); }
+    row.title = `${P(r.px)} · ${r.zoom === "far" ? "beyond the book" : r.zoom + " zoom, step " + fmtStep(r.step, m.mark)}` +
+      (r.usd ? ` · ${usd(r.usd)} in ${r.n} orders${r.partial ? " (part not shown above)" : ""}` : "") +
+      (r.liq ? ` · liquidations ${usd(r.liq)} (${r.wallets.size} wallet${r.wallets.size === 1 ? "" : "s"})` : "");
+    row.append($("div", "px", P(r.px)), $("span", "sz " + tier, r.usd ? usd(r.usd) : ""), bk,
+               $("div", "lqv", r.liq ? usd(r.liq) : ""), lq, $("div", "d", bps((r.px / m.mark - 1) * 1e4)));
+    sc.append(row);
+  };
+  // Always shown, as in v0.3.0: walls that have held (any size colour), any violet level, and
+  // the biggest liquidation clusters (top KEY_LIQ_ROWS above the market's floor).
+  const floor = displayOf(m).liq_show_usd;
+  const topLiq = new Set(rows.filter(r => (r.liq || 0) >= floor).sort((a, b) => b.liq - a.liq).slice(0, KEY_LIQ_ROWS));
+  // ... plus the KEY_BOOK_ROWS biggest book levels on each side, so a side with no wall yet
+  // still shows where its size sits
+  const topBook = new Set(["ask", "bid"].flatMap(sd => rows.filter(r => r.side === sd && r.usd > 0)
+                                                     .sort((a, b) => b.usd - a.usd).slice(0, KEY_BOOK_ROWS)));
+  const isKey = r => !!wallAt[`${r.zoom}:${r.px}`] || topLiq.has(r) || topBook.has(r) ||
+                     (r.usd > 0 && tierOf(m, r.zoom === "far" ? "wide" : r.zoom, r.usd) === "t3");
+  const op = opened[pk] = opened[pk] || { ranges: [], near: {} };
+  const show = (arr, side) => {
+    const items = allOpen[pk] ? arr.map(r => ({ type: "row", r })) : foldRows(arr, isKey, op.ranges, side, !!op.near[side]);
+    if (!allOpen[pk]) op.ranges = keepNear(op.ranges, items);
+    // asks are listed far -> near, so their bounding "next" key is nearer the mark
+    let i = 0, prevRow = null;
+    for (const it of items) {
+      if (it.type === "row") {
+        if (prevRow && prevRow.zoom !== it.r.zoom) sc.append($("div", "band", side === "ask" ? `↑ ${stepTxt(prevRow)}` : `↓ ${stepTxt(it.r)}`));
+        emit(it.r, 0, []); prevRow = it.r;
+        if (it.inFold) sc.lastChild.classList.add("unfolded");
+      } else {
+        const isOpen = it.type === "open";
+        const f = $("button", isOpen ? "fold open" : "fold"); f.type = "button";
+        const steps = [...new Set(it.rows.map(r => fmtStep(r.step, m.mark)))];
+        f.append($("span", "fold-n", `${it.rows.length} smaller levels`),
+                 $("span", "fold-v", it.usd ? usd(it.usd) : ""),
+                 $("span", "fold-l", it.liq >= 1000 ? `liq ${usd(it.liq)}` : ""),
+                 $("span", "fold-r", isOpen ? "hide" : "show"));
+        f.title = `${isOpen ? "Hide" : "Show"} the ${it.rows.length} levels from ${P(it.lo)} to ${P(it.hi)} (every ${steps.join(" / ")})`;
+        f.setAttribute("aria-expanded", String(isOpen));
+        f.dataset.lo = it.lo; f.dataset.hi = it.hi;
+        f.addEventListener("click", () => {
+          op.ranges = isOpen ? cutRange(op.ranges, it.lo, it.hi) : addRange(op.ranges, it.lo, it.hi);
+          if (it.near) op.near[side] = !isOpen;
+          render(); });
+        sc.append(f); prevRow = null;
+      }
+      i++;
+    }
+  };
+  show(asks, "ask");
+  const bestAsk = asks.filter(r => r.usd > 0).reduce((a, r) => a == null || r.px < a ? r.px : a, null);
+  const bestBid = bids.filter(r => r.usd > 0).reduce((a, r) => a == null || r.px > a ? r.px : a, null);
+  markEl = markRow(m, rows.find(r => r.zoom === "fine"), bestAsk, bestBid);
+  sc.append(markEl);
+  show(bids, "bid");
+
+  c.append(sc);
+  c._mark = markEl; c._scroll = sc;
+
+  const ev = (m.recent_events || []).slice(0, 5);
+  if (ev.length) {
+    const ul = $("ul", "events");
+    for (const e of ev) {
+      const t = new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const li = $("li", e.kind.startsWith("liq") ? "k-liq" : "");
+      if (e.text) { li.append(`${t} `, $("b", null, e.text)); if (k !== 1) li.append(" (Hyperliquid prices)"); }
+      else li.append(`${t} ${e.side} ${fmtPx(e.px * k, (m.mark || e.px) * k)} ${usd(e.usd)} `, $("b", null, e.kind.replace("wall_", "")));
+      ul.append(li);
+    }
+    c.append(ul);
+  }
+  return c;
+}
+
+// Set scrollTop without it counting as the user scrolling. Only flag a change that will
+// actually fire a scroll event; a stale flag would swallow the user's next real scroll.
+function setScroll(sc, top) {
+  top = Math.max(0, Math.min(Math.round(top), sc.scrollHeight - sc.clientHeight));
+  if (Math.abs(sc.scrollTop - top) < 1) return;
+  sc.dataset.programmatic = "1"; sc.scrollTop = top;
+}
+function placeScroll(cards, saved) {
+  for (const c of cards) { const sc = c._scroll; if (!sc) continue; const pk = sc.dataset.pane;
+    if (follow[pk] !== false && c._mark) setScroll(sc, c._mark.offsetTop - sc.clientHeight / 2 + c._mark.offsetHeight / 2);
+    else if (saved[pk] != null) setScroll(sc, saved[pk]); }
+}
+
+// Each card's scroll window is ONE element for the life of the page. A wheel or trackpad
+// gesture is routed to the scroller it started on; replacing that element every 2 s left
+// the rest of the gesture scrolling a detached copy ("stuck until I move the mouse", v0.5.0).
+// So cards are refreshed in place: everything around the window is swapped, the window
+// itself stays attached and only its rows are replaced.
+const liveCards = {};   // pane -> card element on the page
+
+// Market dropdown per pane (v0.8.0). Like the scroll window, it is ONE element per pane for the
+// life of the page: replacing it on the 2 s refresh would snap an open dropdown shut mid-pick.
+const N_PANES = 4;
+// Card tool-row label. Book-only markets (BTC, API v0.7.0 display.liq_tracked = false) have no
+// liquidation map at all, which is different from "not measured yet".
+function covText(m, coin) {
+  if ((m.display || {}).liq_tracked === false) return `no liquidation data for ${short(coin)}`;
+  const cov = (m.liq || {}).coverage;
+  return cov ? `liq coverage ${Math.round(cov.pct * 100)}% of OI` : "liq coverage —";
+}
+function panesFrom(saved, coins, n) {
+  if (!coins.length) return [];
+  const pick = Array.isArray(saved) ? saved : [];
+  return Array.from({ length: n }, (_, i) => coins.includes(pick[i]) ? pick[i] : coins[i % coins.length]);
+}
+let PANES = null;
+const pickers = {};   // pane -> <select>
+function paneChoices(coins) {
+  let saved = null; try { saved = JSON.parse(localStorage.getItem("ho.panes")); } catch (e) {}
+  return panesFrom(PANES || saved, coins, N_PANES);
+}
+function pickerFor(pk, i, coins) {
+  let sel = pickers[pk];
+  const sig = coins.join(",");
+  if (!sel) {
+    sel = pickers[pk] = $("select", "name"); sel.setAttribute("aria-label", `market shown in pane ${i + 1}`);
+    sel.addEventListener("change", () => {
+      PANES[i] = sel.value; try { localStorage.setItem("ho.panes", JSON.stringify(PANES)); } catch (e) {}
+      follow[pk] = true; delete opened[pk]; delete allOpen[pk];   // a new market starts centred and folded
+      render();
+    });
+  }
+  if (sel.dataset.sig !== sig) { sel.replaceChildren(...coins.map(c => { const o = $("option", null, short(c)); o.value = c; return o; })); sel.dataset.sig = sig; }
+  if (sel.value !== PANES[i]) sel.value = PANES[i];
+  return sel;
+}
+function adoptCard(main, pk, fresh, sel) {
+  const old = liveCards[pk];
+  const slot = fresh._top && fresh._top.querySelector(".pick-slot");
+  if (!old || !old.isConnected || !old._scroll || !fresh._scroll || !old._top) {
+    if (slot) slot.replaceWith(sel);
+    if (fresh._scroll) fresh._scroll.addEventListener("scroll", () => {
+      if (!fresh._scroll.dataset.programmatic) follow[pk] = false; delete fresh._scroll.dataset.programmatic; }, { passive: true });
+    liveCards[pk] = fresh; return fresh;
+  }
+  const keep = old._scroll, kids = [...fresh.childNodes], at = kids.indexOf(fresh._scroll);
+  const keepTop = old._top, ti = kids.indexOf(fresh._top);
+  // top row: keep the element (it holds the dropdown); swap everything in it except the dropdown
+  for (const ch of [...keepTop.childNodes]) if (ch !== sel) ch.remove();
+  const tk = [...fresh._top.childNodes], si = tk.indexOf(slot);
+  if (sel.parentNode !== keepTop) keepTop.prepend(sel);
+  sel.before(...tk.slice(0, si)); sel.after(...tk.slice(si + 1));
+  for (const ch of [...old.childNodes]) if (ch !== keep && ch !== keepTop) ch.remove();
+  // re-assemble around the two kept elements in fresh order: [..before top] top [..between] scroll [..after]
+  keepTop.before(...kids.slice(0, ti));
+  keepTop.after(...kids.slice(ti + 1, at));
+  keep.after(...kids.slice(at + 1));
+  keep.replaceChildren(...fresh._scroll.childNodes);
+  old.className = fresh.className;
+  for (const a of fresh.getAttributeNames()) old.setAttribute(a, fresh.getAttribute(a));
+  old._mark = fresh._mark;
+  return old;
+}
+function render() {
+  const main = document.getElementById("ho-cards");
+  const col = document.getElementById("collector");
+  const banner = document.getElementById("banner");
+  if (!last) { col.textContent = failing ? "no data yet — the collector has not answered" : "connecting…"; return; }
+  try {
+    const c = last.collector;
+    col.textContent = `live · feed ${age(ageS(c.last_ws_msg_ts))} ago`;
+    document.getElementById("ops").textContent = `Collector: ${c.wallets_known} wallets tracked, API ${c.weight_used_1m}/900 per min, ${c.count_429} rate-limit refusals, recorder ${c.recorder}. Page v${PAGE_VERSION} · collector v${c.version || "?"}.`;
+    const sinceFetch = (performance.now() - lastAt) / 1000;
+    const feedAge = ageS(c.last_ws_msg_ts);
+    if (failing) { banner.textContent = `Offline: the API has not answered for ${age(sinceFetch)}. Showing the last good data, and it keeps ageing.`; banner.classList.add("show"); }
+    else if (feedAge == null || feedAge > RED_S) { banner.textContent = `No market data for ${age(feedAge)}: the collector has stopped receiving. Numbers below are that old.`; banner.classList.add("show"); }
+    else banner.classList.remove("show");
+    const saved = {}; for (const sc of main.querySelectorAll(".scroll")) saved[sc.dataset.pane] = sc.scrollTop;
+    const cards = [];
+    const coins = Object.keys(last.markets);
+    PANES = paneChoices(coins);
+    PANES.forEach((coin, i) => { const pk = `p${i}`; cards.push(adoptCard(main, pk, card(coin, last.markets[coin], pk), pickerFor(pk, i, coins))); });
+    // only touch the card list when its membership/order changed; never re-insert a live card
+    const same = cards.length === main.children.length && cards.every((c, i) => main.children[i] === c);
+    if (!same) main.replaceChildren(...cards);
+    placeScroll(cards, saved);
+  } catch (err) {
+    banner.textContent = `Render failed: ${err && err.message}. The numbers below may be stale.`; banner.classList.add("show");
+  }
+}
+
+async function poll() {
+  try {
+    if (performance.now() - liqAt > LIQ_POLL_MS) {   // liquidation levels change slowly: every 10 s
+      liqAt = performance.now();
+      fetch("/api/liq", { cache: "no-store" }).then(x => x.ok ? x.json() : null).then(d => { if (d) LIQ = d; }).catch(() => {});
+    }
+    const r = await fetch("/api/state", { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const doc = await r.json();
+    skewMs = (doc.served_at || Date.now()) - Date.now();
+    last = doc; lastAt = performance.now(); failing = false;
+  } catch (e) { failing = true; }
+  render();
+}
+setupViewSwitch(render);
+poll(); setInterval(poll, POLL_MS);
+</script>
+</body>
+</html>

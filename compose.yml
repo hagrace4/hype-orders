@@ -1,0 +1,26 @@
+# One container: the collector, the read-only HTTP API and the static panel, all on
+# port 8095. Data (state, wallet book, raw history) lives in the `data` volume.
+#
+#   docker compose up -d --build      ->  http://localhost:8095/
+#
+# Edit config.toml (markets, thresholds, alerts) and `docker compose restart` to apply.
+services:
+  hype-orders:
+    build: .
+    image: hype-orders:latest
+    container_name: hype-orders
+    restart: unless-stopped
+    ports:
+      # Bind to 127.0.0.1 only if you do not want the panel reachable from your LAN.
+      - "8095:8095"
+    volumes:
+      - data:/app/data
+      - ./config.toml:/app/config.toml:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:

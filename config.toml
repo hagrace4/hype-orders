@@ -1,0 +1,166 @@
+# hype-orders configuration. Every threshold lives in this one file.
+#
+# Two kinds of settings:
+#   - [limits]   how much of Hyperliquid's rate limit this collector may spend.
+#   - [[markets]] what to watch. Add or remove a block, restart the collector.
+#
+# Hyperliquid's public API needs no key. Market data is free to read; the only
+# budget that matters is the request weight documented in [limits].
+
+# Where the panel is reachable. Only used to build alert links.
+panel_url = "http://localhost:8095/"
+
+# Upstreams. Change these only if Hyperliquid moves its API.
+api_url = "https://api.hyperliquid.xyz/info"
+ws_url = "wss://api.hyperliquid.xyz/ws"
+
+# Book zooms. The value is the l2 websocket nSigFigs (price grouping):
+# 0 = full precision, 4 = 4 significant figures, 3 = 3.
+# Three zoom levels let the panel stitch tight steps near price to wide steps
+# further out. Each zoom costs one websocket subscription per market.
+[zooms]
+fine = 0
+mid = 4
+wide = 3
+
+# Books arrive from the `l2` websocket diff feed: one snapshot, then diffs about
+# twice a second, at no request weight. REST is used for two jobs only: a slow
+# spot-check that proves the rebuilt book equals the exchange's, and a fallback
+# when a websocket stops updating.
+[book_feed]
+resnap_s = 30          # re-subscribe each book: a fresh snapshot is exact and heals drift
+check_s = 10           # REST spot-check one book (round robin) against the rebuilt one
+stale_s = 35           # no update for this long (> resnap_s) -> REST-poll that book
+fallback_poll_s = 3.0  # fallback cadence while a zoom's socket is down
+record_s = 3.0         # raw history: at most one book per market/zoom every 3 s
+
+# Optional: show levels on another venue's price axis. The factor is that venue's
+# mark price divided by Hyperliquid's mark, sampled together, so distances and
+# percentages stay identical and only the price labels change. Disabled by
+# default: it is wired to one venue's undocumented API and will rot.
+[vest]
+enabled = false
+url = "https://api-gateway.hz.vestmarkets.com/v3/ticker/latest"
+timeout_s = 8
+refresh_s = 15          # sample both prices close together; one GET returns every symbol
+max_basis_bps = 100     # reject a quote implying more than 1 %: a bad factor shifts every level
+
+# Hyperliquid coin -> that venue's symbol. Only list markets you also define below.
+[vest.pairs]
+# "xyz:SP500" = "SPX-USD-PERP"
+# "xyz:XYZ100" = "NDX-USD-PERP"
+
+# A wall is a resting level worth at least `mult` x the median level at that zoom,
+# and it must persist `min_age_s` before it is shown or alerted, so a level that is
+# merely being posted does not flash as a wall.
+[walls]
+mult = 5
+min_age_s = 60
+
+# The liquidation map buckets public positions by distance from mark.
+# range_bps = how far out to look (300 = +/-3 %).
+[liq]
+bucket_bps = 5
+range_bps = 300
+
+[alerts]
+wall_alert_bps = 30     # alert when price comes this close to a wall
+liq_alert_bps = 20
+cooldown_s = 900        # the same wall or cluster cannot alert twice inside this window
+alert_zooms = ["mid"]   # one zoom only, or the same wall alerts three times
+quiet_start = "22:00"   # no alerts inside this window, in `tz`
+quiet_end = "06:00"
+tz = "America/Chicago"
+
+[limits]
+# Hyperliquid allows 1200 weight/min per IP. Stay under it: these are shared with
+# any other program using the same connection. Every request's weight is in
+# hypeorders/hlapi.py WEIGHTS.
+weight_cap_per_min = 900
+positions_weight_per_min = 420    # wallet polling (clearinghouseState costs 2 each)
+book_weight_per_min = 240         # spot-checks plus REST fallback when a socket is down
+
+# Paths, relative to the working directory (the repo root, or /app in the image).
+# Everything the collector writes lives under data_dir: state.json, liq.json,
+# wallets.db and the raw history.
+[paths]
+data_dir = "data"
+state_path = "data/state.json"
+state_db = "data/wallets.db"
+token_file = "data/telegram-token"    # optional; only needed for alerts
+chat_file = "data/telegram-chat"
+# The collector refuses to record unless data_dir contains this sentinel file.
+# It exists so a dedicated disk that failed to mount cannot silently fill the
+# root filesystem. Off by default for the Docker setup; set true if data_dir
+# is a mount point you depend on.
+require_sentinel = false
+
+# Refuse to run rather than fill the disk.
+[disk]
+warn = 0.80
+stop = 0.95
+
+# ---------------------------------------------------------------------------
+# Markets.
+#
+#   coin           Hyperliquid coin name, exactly as the API spells it
+#   dex            "" for the main exchange; a builder-deployed dex name otherwise
+#   wall_floor_usd minimum USD value for a level to count as a wall at all
+#   liq_alert_usd  liquidation clusters smaller than this never alert
+#   liq_show_usd   the panel folds clusters smaller than this into one line
+#   tier_usd       panel size colours per zoom: [medium, big] in USD
+#   liq            true = poll wallets for this market and build its liq map
+#   alerts         true = send Telegram alerts for this market
+#
+# tier_usd wants measured numbers: read a day of raw history, take the p50 and
+# p90 of qualifying level sizes at each zoom, and put them here. Without an
+# entry a zoom falls back to mid, then to [1e6, 5e6].
+#
+# `liq = false` is the cheap mode: book and walls only, no wallet polling. For a
+# market with tens of thousands of traders a liquidation map would cost more
+# request weight than the whole budget allows.
+# ---------------------------------------------------------------------------
+
+[[markets]]
+coin = "xyz:SP500"
+dex = "xyz"
+wall_floor_usd = 500000
+liq_alert_usd = 1000000
+liq_show_usd = 100000
+tier_usd = { mid = [1600000, 2200000], wide = [5000000, 7500000] }
+
+[[markets]]
+coin = "xyz:XYZ100"
+dex = "xyz"
+wall_floor_usd = 500000
+liq_alert_usd = 1000000
+liq_show_usd = 100000
+tier_usd = { mid = [3000000, 3900000], wide = [8500000, 12500000] }
+
+[[markets]]
+coin = "xyz:CL"
+dex = "xyz"
+wall_floor_usd = 150000
+liq_alert_usd = 250000
+liq_show_usd = 25000
+tier_usd = { mid = [550000, 1400000], wide = [1350000, 3450000] }
+
+[[markets]]
+coin = "xyz:BRENTOIL"
+dex = "xyz"
+wall_floor_usd = 150000
+liq_alert_usd = 250000
+liq_show_usd = 25000
+tier_usd = { mid = [450000, 750000], wide = [1050000, 1800000] }
+
+# A deep, evenly-priced book: book and walls only. Size colours come from the
+# level-size distribution rather than the 5x-median rule, which rarely fires here.
+[[markets]]
+coin = "BTC"
+dex = ""
+liq = false
+alerts = false
+wall_floor_usd = 1000000
+liq_alert_usd = 0
+liq_show_usd = 0
+tier_usd = { fine = [650000, 1250000], mid = [5400000, 8000000], wide = [20000000, 39000000] }

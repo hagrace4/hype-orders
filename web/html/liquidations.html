@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="version" content="dev">
+<title>Hype orders — liquidation levels</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  :root {
+    --bg: #18212c; --card: #1f2a37; --line: #2e3b4b; --text: #e4e9ef; --dim: #93a1b2;
+    --bid: #3fb7a5; --ask: #e0705a; --liq: #d9a441; --ok: #5cc88a; --warn: #e6b24c; --bad: #ef5d5d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+  header { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+  .note { font-size: 12.5px; margin: 2px 0 6px; color: var(--dim); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { background: none; border: 0; color: var(--dim); padding: 4px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--line); color: var(--text); }
+  .seg button:focus-visible { outline: 2px solid var(--liq); outline-offset: -2px; }
+  .vest-chip { color: #e9c46a; font-size: 12.5px; }
+  .note.vest { color: var(--dim); } .note.vest b { color: var(--text); font-weight: 600; }
+  .note.vest-warn { color: var(--warn); }
+  nav.tabs { display: flex; gap: 4px; }
+  nav.tabs a { color: var(--dim); text-decoration: none; padding: 5px 12px; border-radius: 6px; font-weight: 600; }
+  nav.tabs a[aria-current="page"] { background: var(--line); color: var(--text); }
+  nav.tabs a:focus-visible { outline: 2px solid var(--liq); }
+  header .meta { color: var(--dim); font-size: 13px; }
+  .range { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin-left: auto; }
+  .range button { background: none; border: 0; color: var(--dim); padding: 4px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+  .range button[aria-pressed="true"] { background: var(--line); color: var(--text); }
+  .range button:focus-visible { outline: 2px solid var(--liq); outline-offset: -2px; }
+  #banner { display: none; margin: 12px 20px 0; padding: 10px 14px; border-radius: 6px; background: #3a2326; border: 1px solid var(--bad); color: #ffd9d6; }
+  #banner.show { display: block; }
+  #liq-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 14px 20px 24px; }
+  @media (max-width: 900px) { #liq-cards { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; min-width: 0; }
+  .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .name { font-weight: 650; font-size: 15px; } .mark { font-size: 22px; font-weight: 600; }
+  .cov { color: var(--dim); font-size: 12.5px; margin-left: auto; }
+  .answers { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 8px 0 10px; font-size: 13.5px; }
+  .answers dt { color: var(--dim); }
+  .answers dd { margin: 0; }
+  .answers b { color: var(--liq); font-weight: 650; }
+  .answers .none { color: var(--dim); }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--dim); font-size: 11px; }
+  svg .marktext { fill: var(--text); font-weight: 650; }
+  svg .side { fill: var(--dim); font-size: 11px; }
+  .legend { color: var(--dim); font-size: 12px; margin-top: 6px; display: flex; gap: 16px; flex-wrap: wrap; }
+  .sw { display: inline-block; width: 18px; height: 9px; vertical-align: middle; margin-right: 5px; }
+  .sw.bar { background: repeating-linear-gradient(135deg, var(--liq) 0 3px, transparent 3px 6px); }
+  .sw.cum { height: 2px; background: var(--text); }
+  footer { color: var(--dim); font-size: 12px; padding: 0 20px 20px; max-width: 80ch; }
+</style>
+</head>
+<body>
+<header>
+  <nav class="tabs" aria-label="pages"><a href="/">Walls</a><a href="/liquidations.html" aria-current="page">Liquidations</a></nav>
+  <div class="seg" role="group" aria-label="price view"><button type="button" data-view="hl">Hyperliquid</button><button type="button" data-view="vest">Vest</button></div>
+  <span class="vest-chip" id="vest-chip"></span>
+  <span class="meta" id="status">connecting…</span>
+  <div class="range" role="group" aria-label="price range" id="range"></div>
+</header>
+<div id="banner" role="status" aria-live="polite"></div>
+<main id="liq-cards"></main>
+<footer>Each bar is the position value that would be force-closed if price reached that level,
+  from wallets we have seen trade and then polled. Longs sit below the mark, shorts above. The line
+  is the running total moving away from price: where it climbs steeply, one liquidation's selling
+  (or buying) would run into the next. Positions liquidating more than 50% away are counted but not drawn.<p id="ver"></p></footer>
+<script>
+"use strict";
+const POLL_MS = 10000, STALE_S = 60, BUCKETS = 40;
+const RANGES = [2, 5, 20];
+const qs = new URLSearchParams(location.search);
+let rangePct = RANGES.includes(Number(qs.get("range"))) ? Number(qs.get("range")) : 5;
+let last = null, skewMs = 0, failing = false, lastAt = 0;
+const API = "/api/liq";
+const PAGE_VERSION = document.querySelector('meta[name="version"]').content;
+
+const $ = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const S = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+const short = c => c.split(":").pop();
+const usd = v => { v = Math.abs(v || 0); return v >= 1e6 ? `$${(v/1e6).toFixed(1)}M` : v >= 1e3 ? `$${Math.round(v/1e3)}k` : `$${Math.round(v)}`; };
+const pct = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + "%";
+// Hyperliquid prices carry 5 significant figures (capped at 6 decimals): BRENTOIL 90.345,
+// CL 83.811, SP500 7075.1, XYZ100 25859. Decimals follow the reference (mark) price so a
+// grouped level shows as 90.100, the way the exchange's own book does.
+function pxDecimals(ref) { const r = Math.abs(Number(ref)) || 1;
+  return Math.min(6, Math.max(0, 5 - (Math.floor(Math.log10(r)) + 1))); }
+function fmtPx(p, ref) { return Number(p).toFixed(pxDecimals(ref)); }
+const age = s => s == null ? "—" : s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s/60)}m` : `${Math.floor(s/3600)}h`;
+const nowMs = () => Date.now() + skewMs;
+function niceStep(raw) { const k = Math.floor(Math.log10(raw)); let best = 1;
+  for (const e of [k - 1, k, k + 1]) for (const m of [1, 2, 2.5, 5]) { const c = m * 10 ** e;
+    if (Math.abs(Math.log10(c) - Math.log10(raw)) < Math.abs(Math.log10(best) - Math.log10(raw))) best = c; } return best; }
+
+function rangeButtons() {
+  const g = document.getElementById("range"); g.replaceChildren();
+  for (const r of RANGES) { const b = $("button", null, `±${r}%`); b.type = "button";
+    b.setAttribute("aria-pressed", String(r === rangePct));
+    b.addEventListener("click", () => { rangePct = r; rangeButtons(); render(); }); g.append(b); }
+}
+
+// Group positions into buckets of a round width covering mark ± rangePct.
+const ageS = ts => ts == null ? null : Math.max(0, (nowMs() - ts) / 1000);
+
+// Second-venue view: one venue's prices can sit on a different instrument (a future versus
+// implied spot). The collector samples that venue's price with HL's mark every 15 s
+// (markets.<coin>.vest.factor = venue mark / HL mark, so both mean "same distance from price").
+// In this view every displayed price is HL price x factor; bps, steps and sizes never change.
+// Conversion happens only when formatting, so the ladder, its folds and their keys stay on HL prices.
+const VEST_STALE_S = 120;
+let VIEW = (() => { try { return localStorage.getItem("ho.view") === "vest" ? "vest" : "hl"; } catch (e) { return "hl"; } })();
+function vestOf(m) {
+  const v = m && m.vest;
+  if (VIEW !== "vest" || !v || !(v.factor > 0)) return null;
+  const a = ageS(v.ts);
+  return a == null || a > VEST_STALE_S ? null : v;
+}
+function kOf(m) { const v = vestOf(m); return v ? v.factor : 1; }
+function setupViewSwitch(onChange) {
+  const btns = document.querySelectorAll(".seg button[data-view]");
+  const paint = () => { for (const b of btns) b.setAttribute("aria-pressed", String(b.dataset.view === VIEW));
+    document.getElementById("vest-chip").textContent = VIEW === "vest" ? "ES / NQ on Vest prices" : ""; };
+  for (const b of btns) b.addEventListener("click", () => { VIEW = b.dataset.view;
+    try { localStorage.setItem("ho.view", VIEW); } catch (e) {} paint(); onChange(); });
+  paint();
+}
+// One line per card saying which prices it shows in Vest view.
+function vestNote(m) {
+  if (VIEW !== "vest") return null;
+  const v = vestOf(m);
+  if (v) { const p = $("p", "note vest"); p.append("Vest prices · ", $("b", null, `${v.symbol} ${fmtPx(v.mark_px, v.mark_px)}`),
+             ` · basis ${v.basis_bps >= 0 ? "+" : "−"}${Math.abs(v.basis_bps).toFixed(1)} bps · sampled ${age(ageS(v.ts))} ago`); return p; }
+  if (m && m.vest) return $("p", "note vest-warn", "No fresh Vest price for this market — showing Hyperliquid prices.");
+  return $("p", "note vest", "Hyperliquid prices (no Vest market).");
+}
+
+function analyse(m) {
+  const mark = m.mark, lo = mark * (1 - rangePct / 100), hi = mark * (1 + rangePct / 100);
+  const w = niceStep((hi - lo) / BUCKETS);
+  const buckets = new Map();
+  for (const [px, side, val, lev, uid] of m.positions) {
+    if (px < lo || px > hi) continue;
+    // Side of mark comes from the raw price, before rounding: a short liquidating just above
+    // mark must not fall into a bucket labelled at or below it (and vice versa).
+    const up = px > mark;
+    let k = Math.round(px / w) * w;
+    if (up && k <= mark) k += w; else if (!up && k > mark) k -= w;
+    const key = `${up ? "u" : "d"}${k}`;
+    const b = buckets.get(key) || { px: k, up, long: 0, short: 0, wallets: new Set() };
+    if (side > 0) b.long += val; else b.short += val;
+    b.wallets.add(uid); buckets.set(key, b);
+  }
+  const list = [...buckets.values()].sort((a, b) => b.px - a.px);
+  const floor = (m.display && m.display.liq_show_usd) || 1e5;
+  const above = list.filter(b => b.up).sort((a, b) => a.px - b.px);
+  const below = list.filter(b => !b.up).sort((a, b) => b.px - a.px);
+  const nearest = (arr, key) => arr.find(b => b[key] >= floor) || null;
+  const total = (arr, key) => arr.reduce((s, b) => s + b[key], 0);
+  // steepest 1% stretch per side: max sum over any 1%-wide window
+  const steep = (arr, key) => { let best = null; const span = mark * 0.01;
+    for (const a of arr) { let s = 0; for (const b of arr) if (Math.abs(b.px - a.px) <= span && b.up === a.up && Math.abs(b.px - mark) >= Math.abs(a.px - mark)) s += b[key];
+      const to = Math.min(hi, Math.max(lo, a.px + Math.sign(a.px - mark) * span));
+      if (s > 0 && (!best || s > best.sum)) best = { from: a.px, to, sum: s }; } return best; };
+  return { mark, k: kOf(m), lo, hi, w, list, above, below, floor,
+           upNear: nearest(above, "short"), downNear: nearest(below, "long"),
+           upTotal: total(above, "short"), downTotal: total(below, "long"),
+           upSteep: steep(above, "short"), downSteep: steep(below, "long") };
+}
+
+function chart(a) {
+  const W = 640, H = 420, L = 104, R = 12, T = 8, B = 8, PW = W - L - R;
+  const y = px => T + (a.hi - px) / (a.hi - a.lo) * (H - T - B);
+  const svg = S("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "liquidation levels by price" });
+  const defs = S("defs", {}); const pat = S("pattern", { id: "stripes", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+  pat.append(S("rect", { width: 3, height: 6, fill: "#d9a441" })); defs.append(pat); svg.append(defs);
+  // grid: every rangePct/4
+  for (let i = -4; i <= 4; i++) { const px = a.mark * (1 + i * rangePct / 400); const yy = y(px);
+    svg.append(S("line", { x1: L, x2: W - R, y1: yy, y2: yy, stroke: "#26323f" }));
+    if (i !== 0) { const t = S("text", { x: L - 6, y: yy + 4, "text-anchor": "end" }); t.textContent = `${fmtPx(px * a.k, a.mark * a.k)}  ${pct(i * rangePct / 4)}`; svg.append(t); } }
+  // running totals first, so bar labels draw on top of the line
+  const cmax = Math.max(4 * a.floor, a.upTotal, a.downTotal);
+  for (const [arr, key] of [[a.above, "short"], [a.below, "long"]]) { let s = 0; const pts = [`${L},${y(a.mark)}`];
+    for (const b of arr) { pts.push(`${L + PW * s / cmax},${y(b.px)}`); s += b[key]; pts.push(`${L + PW * s / cmax},${y(b.px)}`); }
+    pts.push(`${L + PW * s / cmax},${y(arr === a.above ? a.hi : a.lo)}`);
+    svg.append(S("polyline", { points: pts.join(" "), fill: "none", stroke: "#e4e9ef", "stroke-width": 1.5, opacity: .8 })); }
+  const max = Math.max(4 * a.floor, ...a.list.map(b => b.long + b.short));  // dust stays small
+  const bh = Math.max(2, (H - T - B) * a.w / (a.hi - a.lo) - 1);
+  for (const b of a.list) { const v = b.long + b.short; const r = S("rect", { x: L, y: y(b.px) - bh / 2, width: Math.max(2, PW * 0.62 * v / max), height: bh, fill: "url(#stripes)" });
+    const tt = S("title", {}); tt.textContent = `${fmtPx(b.px * a.k, a.mark * a.k)} (${pct((b.px / a.mark - 1) * 100)}): ${b.long ? "longs " + usd(b.long) : ""}${b.long && b.short ? ", " : ""}${b.short ? "shorts " + usd(b.short) : ""} · ${b.wallets.size} wallet${b.wallets.size === 1 ? "" : "s"}`;
+    r.append(tt); svg.append(r);
+    if (v >= a.floor) { const t = S("text", { x: L + Math.max(2, PW * 0.62 * v / max) + 5, y: y(b.px) + 4 }); t.textContent = usd(v); svg.append(t); } }
+  // mark
+  svg.append(S("line", { x1: L, x2: W - R, y1: y(a.mark), y2: y(a.mark), stroke: "#e4e9ef", "stroke-dasharray": "4 3" }));
+  const mt = S("text", { x: L - 6, y: y(a.mark) + 4, "text-anchor": "end", class: "marktext" }); mt.textContent = fmtPx(a.mark * a.k, a.mark * a.k); svg.append(mt);
+  const st = S("text", { x: W - R, y: T + 12, "text-anchor": "end", class: "side" }); st.textContent = "shorts liquidate above ↑"; svg.append(st);
+  const sb = S("text", { x: W - R, y: H - B - 4, "text-anchor": "end", class: "side" }); sb.textContent = "longs liquidate below ↓"; svg.append(sb);
+  return svg;
+}
+
+function answers(a) {
+  const dl = $("dl", "answers");
+  const row = (label, node) => { dl.append($("dt", null, label)); const dd = $("dd"); dd.append(node); dl.append(dd); };
+  const near = (b, key, dir) => { if (!b) { return $("span", "none", `nothing ≥ ${usd(a.floor)} within ±${rangePct}%`); }
+    const s = $("span"); s.append(`${dir} `, $("b", null, `${fmtPx(b.px * a.k, a.mark * a.k)} (${pct((b.px / a.mark - 1) * 100)})`), ` · ${usd(b[key])} ${key === "long" ? "longs" : "shorts"}`); return s; };
+  row("Pulled up to", near(a.upNear, "short", "▲"));
+  row("Pulled down to", near(a.downNear, "long", "▼"));
+  const casc = (tot, st, key, sign) => { const s = $("span");
+    if (!tot) { s.className = "none"; s.textContent = `no known ${key}s within ${sign}${rangePct}%`; return s; }
+    s.append($("b", null, usd(tot)), ` of ${key}s by ${sign}${rangePct}%`);
+    if (st && st.sum < tot) s.append(`, densest 1% band ${pct((st.from / a.mark - 1) * 100)} to ${pct((st.to / a.mark - 1) * 100)} (${usd(st.sum)})`); return s; };
+  row("Cascade up", casc(a.upTotal, a.upSteep, "short", "+"));
+  row("Cascade down", casc(a.downTotal, a.downSteep, "long", "−"));
+  return dl;
+}
+
+function card(coin, m) {
+  const c = $("section", "card"); c.setAttribute("aria-label", short(coin));
+  const top = $("div", "top");
+  top.append($("span", "name", short(coin)), $("span", "mark", fmtPx(m.mark * kOf(m), m.mark * kOf(m))),
+             $("span", "cov", `we see ${Math.round(((m.coverage || {}).pct || 0) * 100)}% of open interest (${(m.coverage || {}).positions ?? "?"} positions)`));
+  c.append(top);
+  if (!m.mark || !m.positions) { c.append($("p", "none", "No data for this market yet.")); return c; }
+  const a = analyse(m);
+  const vn = vestNote(m); if (vn) c.append(vn);
+  c.append(answers(a), chart(a));
+  const lg = $("div", "legend"); const b1 = $("span"); b1.append($("span", "sw bar"), "position value liquidated at that price");
+  const b2 = $("span"); b2.append($("span", "sw cum"), "running total from price"); lg.append(b1, b2,
+    $("span", null, `${usd(m.beyond_usd)} more liquidates beyond ±50% or never`)); c.append(lg);
+  return c;
+}
+
+function render() {
+  const banner = document.getElementById("banner"), status = document.getElementById("status");
+  if (!last) { status.textContent = failing ? "no data yet" : "connecting…"; return; }
+  const ageS = (nowMs() - last.generated_at) / 1000;
+  status.textContent = `updated ${age(ageS)} ago`;
+  document.getElementById("ver").textContent = `Page v${PAGE_VERSION} · collector v${last.version || "?"}`;
+  if (failing) { banner.textContent = `Offline: the API has not answered for ${age((performance.now() - lastAt) / 1000)}. Showing the last good data.`; banner.classList.add("show"); }
+  else if (ageS > STALE_S) { banner.textContent = `These levels are ${age(ageS)} old: the collector has stopped updating them.`; banner.classList.add("show"); }
+  else banner.classList.remove("show");
+  try { const frag = document.createDocumentFragment();
+    for (const [coin, m] of Object.entries(last.markets)) frag.append(card(coin, m));
+    document.getElementById("liq-cards").replaceChildren(frag);
+  } catch (e) { banner.textContent = `Render failed: ${e && e.message}`; banner.classList.add("show"); }
+}
+
+async function poll() {
+  try { const r = await fetch(API, { cache: "no-store" }); if (!r.ok) throw new Error(r.status);
+    const doc = await r.json(); skewMs = (doc.served_at || Date.now()) - Date.now(); last = doc; lastAt = performance.now(); failing = false;
+  } catch (e) { failing = true; }
+  render();
+}
+setupViewSwitch(render);
+rangeButtons(); poll(); setInterval(poll, POLL_MS);
+</script>
+</body>
+</html>
